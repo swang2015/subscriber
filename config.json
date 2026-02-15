@@ -1,44 +1,17 @@
 {
   "websites": [
     {
-      "name": "BBC News RSS",
-      "url": "http://feeds.bbci.co.uk/news/rss.xml",
-      "type": "rss"
-    },
-    {
-      "name": "Reuters Top News",
-      "url": "https://www.reuters.com/rssfeed/topNews",
-      "type": "rss"
-    },
-    {
-      "name": "The Guardian World News",
-      "url": "https://www.theguardian.com/world/rss",
-      "type": "rss"
-    },
-    {
-      "name": "NPR News",
-      "url": "https://feeds.npr.org/1001/rss.xml",
-      "type": "rss"
-    },
-    {
-      "name": "TechCrunch",
-      "url": "https://techcrunch.com/feed/",
-      "type": "rss"
-    },
-    {
-      "name": "Hacker News",
-      "url": "https://news.ycombinator.com/rss",
-      "type": "rss"
-    },
-    {
-      "name": "CNN Top Stories",
-      "url": "http://rss.cnn.com/rss/cnn_topstories.rss",
-      "type": "rss"
-    },
-    {
-      "name": "New York Times",
-      "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
-      "type": "rss"
+      "name": "Hugging Face Community Blog",
+      "url": "https://huggingface.co/blog/community?sort=trending",
+      "type": "html",
+      "pages": 5,
+      "fetch_details": true,
+      "selectors": {
+        "container": "article",
+        "title": "h4",
+        "link": "a[href^='/blog/']",
+        "date": "time"
+      }
     }
   ],
   "settings": {

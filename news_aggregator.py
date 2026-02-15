@@ -11,6 +11,7 @@ import json
 from collections import Counter
 import re
 from urllib.parse import urlparse
+import time
 
 class NewsAggregator:
     def __init__(self, websites):
@@ -57,49 +58,124 @@ class NewsAggregator:
             print(f"Error fetching RSS feed from {url}: {str(e)}")
             return []
     
-    def fetch_html_page(self, url, selectors):
-        """
-        Fetch and parse HTML page using CSS selectors
-        
-        Args:
-            url: Website URL
-            selectors: Dict with 'title', 'link', and 'container' CSS selectors
-        """
+    def fetch_article_details(self, url):
+        """Fetch additional details from individual article page"""
         try:
             response = requests.get(url, headers=self.headers, timeout=10)
             response.raise_for_status()
             soup = BeautifulSoup(response.content, 'html.parser')
             
-            headlines = []
-            containers = soup.select(selectors.get('container', 'article'))
+            # Try to find the first paragraph or abstract
+            # Common patterns for article abstracts
+            abstract = ''
             
-            for container in containers[:30]:  # Limit to 30 items per page
-                title_elem = container.select_one(selectors.get('title', 'h2'))
-                link_elem = container.select_one(selectors.get('link', 'a'))
-                
-                if title_elem:
-                    title = title_elem.get_text(strip=True)
-                    link = link_elem.get('href', '') if link_elem else ''
-                    
-                    # Make relative URLs absolute
-                    if link and not link.startswith('http'):
-                        base_url = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
-                        link = base_url + link if link.startswith('/') else base_url + '/' + link
-                    
-                    if title and len(title) > 10:  # Filter out very short titles
-                        headline = {
-                            'title': title,
-                            'link': link or url,
-                            'date': datetime.now().strftime('%Y-%m-%d'),
-                            'description': '',
-                            'source': urlparse(url).netloc
-                        }
-                        headlines.append(headline)
+            # Try meta description first
+            meta_desc = soup.find('meta', attrs={'name': 'description'})
+            if meta_desc and meta_desc.get('content'):
+                abstract = meta_desc['content']
             
-            return headlines
+            # If no meta description, try to find first paragraph in article
+            if not abstract:
+                article_content = soup.find('article') or soup.find('main') or soup.find('div', class_='content')
+                if article_content:
+                    # Find first substantial paragraph
+                    paragraphs = article_content.find_all('p')
+                    for p in paragraphs:
+                        text = p.get_text(strip=True)
+                        if len(text) > 100:  # Only use substantial paragraphs
+                            abstract = text[:300] + '...' if len(text) > 300 else text
+                            break
+            
+            return abstract
         except Exception as e:
-            print(f"Error fetching HTML from {url}: {str(e)}")
-            return []
+            return ''
+    
+    def fetch_html_page(self, url, selectors, pages=1, fetch_details=False):
+        """
+        Fetch and parse HTML page using CSS selectors
+        
+        Args:
+            url: Website URL
+            selectors: Dict with 'title', 'link', 'container', and 'description' CSS selectors
+            pages: Number of pages to fetch (for pagination)
+            fetch_details: Whether to fetch additional details from individual article pages
+        """
+        all_headlines = []
+        
+        for page_num in range(1, pages + 1):
+            # Construct page URL
+            if page_num == 1:
+                page_url = url
+            else:
+                # Add page parameter to URL
+                separator = '&' if '?' in url else '?'
+                page_url = f"{url}{separator}p={page_num}"
+            
+            try:
+                print(f"   📄 Fetching page {page_num}/{pages}...")
+                response = requests.get(page_url, headers=self.headers, timeout=10)
+                response.raise_for_status()
+                soup = BeautifulSoup(response.content, 'html.parser')
+                
+                headlines = []
+                containers = soup.select(selectors.get('container', 'article'))
+                
+                if not containers:
+                    print(f"   ⚠️  No content found on page {page_num}")
+                    break
+                
+                for container in containers:
+                    title_elem = container.select_one(selectors.get('title', 'h2'))
+                    link_elem = container.select_one(selectors.get('link', 'a'))
+                    desc_elem = container.select_one(selectors.get('description', 'p')) if selectors.get('description') else None
+                    date_elem = container.select_one(selectors.get('date', 'time')) if selectors.get('date') else None
+                    
+                    if title_elem:
+                        title = title_elem.get_text(strip=True)
+                        link = link_elem.get('href', '') if link_elem else ''
+                        
+                        # Make relative URLs absolute
+                        if link and not link.startswith('http'):
+                            base_url = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
+                            link = base_url + link if link.startswith('/') else base_url + '/' + link
+                        
+                        # Get description/abstract
+                        description = ''
+                        if desc_elem:
+                            description = desc_elem.get_text(strip=True)
+                        
+                        # If no description and fetch_details is True, fetch from article page
+                        if not description and fetch_details and link:
+                            time.sleep(0.5)  # Small delay to avoid rate limiting
+                            description = self.fetch_article_details(link)
+                        
+                        # Get date
+                        date = datetime.now().strftime('%Y-%m-%d')
+                        if date_elem:
+                            date = date_elem.get_text(strip=True)
+                        
+                        if title and len(title) > 5:  # Filter out very short titles
+                            headline = {
+                                'title': title,
+                                'link': link or page_url,
+                                'date': date,
+                                'description': description,
+                                'source': urlparse(url).netloc
+                            }
+                            headlines.append(headline)
+                
+                print(f"      Found {len(headlines)} headlines on page {page_num}")
+                all_headlines.extend(headlines)
+                
+                # Small delay between pages to avoid rate limiting
+                if page_num < pages:
+                    time.sleep(1)
+                
+            except Exception as e:
+                print(f"   ❌ Error fetching page {page_num} from {page_url}: {str(e)}")
+                break
+        
+        return all_headlines
     
     def aggregate_news(self):
         """Aggregate news from all configured websites"""
@@ -112,9 +188,11 @@ class NewsAggregator:
             if site.get('type') == 'rss':
                 headlines = self.fetch_rss_feed(site['url'])
             else:
-                headlines = self.fetch_html_page(site['url'], site.get('selectors', {}))
+                pages = site.get('pages', 1)
+                fetch_details = site.get('fetch_details', False)
+                headlines = self.fetch_html_page(site['url'], site.get('selectors', {}), pages, fetch_details)
             
-            print(f"   Found {len(headlines)} headlines")
+            print(f"   ✅ Total found: {len(headlines)} headlines")
             self.headlines.extend(headlines)
         
         print(f"\n✅ Total headlines collected: {len(self.headlines)}")
@@ -183,8 +261,10 @@ class NewsAggregator:
         
         elif output_format == 'html':
             html = f"""<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Daily News Summary - {datetime.now().strftime('%B %d, %Y')}</title>
     <style>
         body {{ font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; background: #f5f5f5; }}
